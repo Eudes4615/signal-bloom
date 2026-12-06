@@ -18,7 +18,7 @@ export const activeStreak = (streak: Streak, today: string): Streak =>
 
 /** Série après une résolution aujourd'hui (une seule fois par jour). */
 export const bumpStreak = (streak: Streak, today: string): Streak => {
-  if (streak.last === today) return streak;
+  if (streak.last >= today) return streak;
   const current = streak.last === previousDay(today) ? streak.current + 1 : 1;
   return { last: today, current, best: Math.max(streak.best, current) };
 };

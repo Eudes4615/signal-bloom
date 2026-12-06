@@ -2,7 +2,7 @@
 
 **A daily mirror puzzle for Reddit.** Every day, everyone gets the same grid. Flip the glass mirrors to bend a beam of light from the source to three receivers, climb the daily leaderboard, and add a spark to your subreddit's shared constellation.
 
-Built with Devvit Web (React + Hono + Redis) for the *Reddit's Game of the Day* hackathon.
+Built with Devvit Web (React + Hono + Redis) for the _Reddit's Game of the Day_ hackathon.
 
 ## How to play
 
@@ -16,19 +16,19 @@ Ranking: fewest rotations first, then fastest time. Each grid has a "par" (the m
 ## What makes it a daily game
 
 - **One grid per day**, the same for every player, picked deterministically from the UTC date.
-- **21 hand-checked grids** (8×8 and 9×9, 9 to 12 mirrors each). Each grid has **exactly one solution**, verified by brute force. From grid 004 on, some mirrors are used twice by the same beam.
+- **21 packaged grids**: 14 are 8×8 and 7 are 9×9, with 9 to 12 mirrors each. The solver tests confirm **exactly one solution per grid**. From grid 004 on, some mirrors are used twice by the same beam.
 - **Daily leaderboard** (Redis sorted set per day) with your rank and your best result kept.
 - **Shared constellation:** each player adds one spark per day to the subreddit's constellation.
 - **Daily streak:** play on consecutive days to build a streak, shown above the board and in your profile.
-- **Share:** *Copy my result*, or *Post as a comment* to publish your result under the post (once per day).
+- **Share:** _Copy my result_, or _Post as a comment_ to publish your result under the post (once per day).
 - **Gentle onboarding:** first-time players get a one-line hint instead of a wall of instructions.
 
 ## Fairness
 
 - The server replays the submitted mirror configuration and rejects any route that does not solve the grid.
-- Impossible scores are rejected (fewer rotations than the grid allows, or the wrong parity).
+- Rotation counts that contradict the grid’s minimum distance or parity are rejected. The server does not store a tap-by-tap history, so this is a plausibility check, not proof of the exact number of taps.
 - Solve time is measured by the server, starting from the first mirror touched, not reported by the client.
-- Unit tests cover the solver, the daily selection and the score validation (`npm run test:unit`).
+- Unit tests cover the solver, daily selection and rotation-plausibility helpers (`npm run test:unit`); they do not exercise live API or Redis routes.
 
 ## Project layout
 

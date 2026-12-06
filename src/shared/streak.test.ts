@@ -33,6 +33,11 @@ test('la série reste affichée la veille mais tombe à 0 après deux jours sans
   assert.equal(activeStreak(s, '2026-12-03').best, 1);
 });
 
+test('une requête retardée de la veille ne fait pas reculer le dernier jour joué', () => {
+  const current = bumpStreak(NO_STREAK, '2026-12-02');
+  assert.deepEqual(bumpStreak(current, '2026-12-01'), current);
+});
+
 test('parseStreak ignore les contenus invalides', () => {
   assert.deepEqual(parseStreak(undefined), NO_STREAK);
   assert.deepEqual(parseStreak('pas du json'), NO_STREAK);
