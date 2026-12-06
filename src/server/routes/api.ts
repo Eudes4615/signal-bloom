@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
 import { context, reddit, redis } from '@devvit/web/server';
 import {
   dateKey,
-  getPuzzleForDate,
+  dailyReference,
   isPlausibleRotations,
   parRotations,
   tracePuzzle,
@@ -104,9 +105,68 @@ const readLeaderboard = async (day: string, user: string | null) => {
   };
 };
 
+const updateBestScore = async (
+  leaderboardKey: string,
+  user: string,
+  score: number
+): Promise<boolean> => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const transaction = await redis.watch(leaderboardKey);
+    const previous = await redis.zScore(leaderboardKey, user);
+    if (previous !== undefined && score >= previous) {
+      await transaction.unwatch();
+      return false;
+    }
+    await transaction.multi();
+    await transaction.zAdd(leaderboardKey, { member: user, score });
+    await transaction.expire(leaderboardKey, TTL_SECONDS);
+    const result = await transaction.exec();
+    if (result.length === 2) return true;
+  }
+  throw new Error('Leaderboard update conflicted too many times.');
+};
+
+const addSparkOnce = async (
+  sparkKey: string,
+  constellationKey: string,
+  expiresAt: Date
+): Promise<boolean> => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const transaction = await redis.watch(sparkKey);
+    if ((await redis.get(sparkKey)) === '1') {
+      await transaction.unwatch();
+      return true;
+    }
+    await transaction.multi();
+    await transaction.set(sparkKey, '1', { expiration: expiresAt });
+    await transaction.incrBy(constellationKey, 1);
+    await transaction.expire(constellationKey, TTL_SECONDS);
+    const result = await transaction.exec();
+    if (result.length === 3) return true;
+  }
+  throw new Error('Spark update conflicted too many times.');
+};
+
+const updateStreakOnce = async (user: string, day: string) => {
+  const key = streakKey(user);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const transaction = await redis.watch(key);
+    const previous = parseStreak(await redis.get(key));
+    if (previous.last >= day) {
+      await transaction.unwatch();
+      return previous;
+    }
+    const updated = bumpStreak(previous, day);
+    await transaction.multi();
+    await transaction.set(key, JSON.stringify(updated));
+    const result = await transaction.exec();
+    if (result.length === 1) return updated;
+  }
+  throw new Error('Streak update conflicted too many times.');
+};
+
 api.get('/init', async (c) => {
-  const day = dateKey(new Date());
-  const puzzle = getPuzzleForDate();
+  const { dateKey: day, puzzle } = dailyReference(new Date());
   const user = await currentUser();
   const k = keys(day);
   const [constellation, sparked, shared, streak, board] = await Promise.all([
@@ -133,19 +193,39 @@ api.get('/init', async (c) => {
 api.post('/start', async (c) => {
   const user = await currentUser();
   if (!user) return c.json<StartResponse>({ type: 'start', recorded: false });
-  const k = keys(dateKey(new Date()));
-  await redis.set(k.start(user), String(Date.now()), {
-    expiration: new Date(Date.now() + TTL_SECONDS * 1000),
+  const now = new Date();
+  const k = keys(dateKey(now));
+  await redis.set(k.start(user), String(now.getTime()), {
+    nx: true,
+    expiration: new Date(now.getTime() + TTL_SECONDS * 1000),
   });
   return c.json<StartResponse>({ type: 'start', recorded: true });
 });
 
 api.post('/submit', async (c) => {
-  const day = dateKey(new Date());
-  const puzzle = getPuzzleForDate();
+  const now = new Date();
+  let { dateKey: day, puzzle } = dailyReference(now);
   const user = await currentUser();
-  const k = keys(day);
+  let k = keys(day);
   try {
+    // Une tentative commencée juste avant minuit garde son puzzle jusqu'à la
+    // limite du chrono; les nouvelles parties utilisent déjà la nouvelle date.
+    if (user && (await redis.get(k.start(user))) === undefined) {
+      const previousDay = dailyReference(new Date(now.getTime() - 86_400_000));
+      const previousKeys = keys(previousDay.dateKey);
+      const previousStart = await redis.get(previousKeys.start(user));
+      const previousStartMs = Number(previousStart);
+      if (
+        previousStart &&
+        Number.isFinite(previousStartMs) &&
+        now.getTime() - previousStartMs >= 0 &&
+        now.getTime() - previousStartMs <= MAX_SECONDS * 1000
+      ) {
+        day = previousDay.dateKey;
+        puzzle = previousDay.puzzle;
+        k = previousKeys;
+      }
+    }
     const parsed = parseSubmission(await c.req.json(), puzzle);
     if (!parsed)
       return c.json<ErrorResponse>(
@@ -178,7 +258,7 @@ api.post('/submit', async (c) => {
     const seconds = startedRaw
       ? Math.min(
           MAX_SECONDS,
-          Math.max(0, Math.round((Date.now() - Number(startedRaw)) / 1000))
+          Math.max(0, Math.round((now.getTime() - Number(startedRaw)) / 1000))
         )
       : MAX_SECONDS;
 
@@ -201,33 +281,31 @@ api.post('/submit', async (c) => {
         message: 'Nice one! Log in to Reddit to save your score.',
       });
     }
+    if (!startedRaw) {
+      return c.json<ErrorResponse>(
+        {
+          status: 'error',
+          message:
+            'No active timed attempt. Start a new attempt before submitting.',
+        },
+        409
+      );
+    }
 
     const score = encodeScore(rotations, seconds);
-    const previous = await redis.zScore(k.leaderboard, user);
-    const isNewBest = previous === undefined || score < previous;
-    if (isNewBest) {
-      await redis.zAdd(k.leaderboard, { member: user, score });
-      await redis.expire(k.leaderboard, TTL_SECONDS);
-    }
+    const isNewBest = await updateBestScore(k.leaderboard, user, score);
 
-    let hasSparked = (await redis.get(k.spark(user))) === '1';
-    if (!hasSparked) {
-      await redis.set(k.spark(user), '1', {
-        expiration: new Date(Date.now() + TTL_SECONDS * 1000),
-      });
-      await redis.incrBy(k.constellation, 1);
-      await redis.expire(k.constellation, TTL_SECONDS);
-      hasSparked = true;
-    }
-
-    const streakState = bumpStreak(
-      parseStreak(await redis.get(streakKey(user))),
-      day
+    const hasSparked = await addSparkOnce(
+      k.spark(user),
+      k.constellation,
+      new Date(now.getTime() + TTL_SECONDS * 1000)
     );
-    await redis.set(streakKey(user), JSON.stringify(streakState));
+
+    const streakState = await updateStreakOnce(user, day);
     const hasShared = (await redis.get(k.shared(user))) === '1';
     const constellation = Number((await redis.get(k.constellation)) ?? 0);
     const board = await readLeaderboard(day, user);
+    await redis.del(k.start(user));
     return c.json<SubmitResponse>({
       type: 'submit',
       solved: true,
@@ -259,8 +337,8 @@ api.post('/submit', async (c) => {
 
 /** Publie le résultat du joueur en commentaire du post (une fois par jour). */
 api.post('/share', async (c) => {
-  const day = dateKey(new Date());
-  const puzzle = getPuzzleForDate();
+  const now = new Date();
+  const { dateKey: day, puzzle } = dailyReference(now);
   const user = await currentUser();
   const k = keys(day);
   const fail = (message: string, status: 400 | 409 | 500) =>
@@ -271,8 +349,16 @@ api.post('/share', async (c) => {
     if (!postId) return fail('Open this from a Signal Bloom post.', 400);
     const score = await redis.zScore(k.leaderboard, user);
     if (score === undefined) return fail('Solve today’s grid first.', 400);
-    if ((await redis.get(k.shared(user))) === '1') {
-      return fail('You already shared your result today.', 409);
+    const claimToken = `pending:${randomUUID()}`;
+    await redis.set(k.shared(user), claimToken, {
+      nx: true,
+      expiration: new Date(now.getTime() + TTL_SECONDS * 1000),
+    });
+    if ((await redis.get(k.shared(user))) !== claimToken) {
+      return fail(
+        'A share is already being processed or was already posted today.',
+        409
+      );
     }
     const best = decodeScore(score);
     const streak = await readStreak(user, day);
@@ -289,11 +375,14 @@ api.post('/share', async (c) => {
       runAs: 'APP',
     });
     await redis.set(k.shared(user), '1', {
-      expiration: new Date(Date.now() + TTL_SECONDS * 1000),
+      expiration: new Date(now.getTime() + TTL_SECONDS * 1000),
     });
     return c.json<ShareResponse>({ type: 'share', posted: true });
   } catch (error) {
     console.error('Signal Bloom share error', error);
-    return fail('Could not post your result. Please try again.', 500);
+    return fail(
+      'The share could not be confirmed. Check the comments before trying again.',
+      500
+    );
   }
 });

@@ -26,8 +26,8 @@ export type Orientations = Record<number, Orientation>;
  * Format des grilles : une chaîne par ligne.
  *   .  case vide        #  mur         S  source (le faisceau part vers la droite)
  *   R  récepteur        /  miroir "/"   \  miroir "\"  (orientation de départ)
- * Le paquet ci-dessous est produit par `npm run generate:puzzles` (tools/generate-puzzles.ts).
- * Chaque grille (sauf la 001, écrite à la main) a exactement une solution, vérifiée par force brute.
+ * Le paquet ci-dessous est intégré au code; les tests vérifient chaque grille par force brute.
+ * Le générateur peut produire un nouveau paquet avec `npm run generate-puzzles`.
  */
 // <pack:begin>
 export const PACK_ROWS: string[][] = [
@@ -335,6 +335,11 @@ export const getPuzzleById = (id: string): Puzzle | undefined =>
 
 export const dateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
+export const dailyReference = (date = new Date()) => ({
+  dateKey: dateKey(date),
+  puzzle: getPuzzleForDate(date),
+});
+
 const DELTAS: Record<Direction, [number, number]> = {
   0: [-1, 0],
   1: [0, 1],
@@ -414,7 +419,7 @@ const solutionCache = new Map<string, Orientations[]>();
 const signature = (puzzle: Puzzle) =>
   `${puzzle.id}:${puzzle.cells.map((cell) => (cell.kind === 'mirror' ? (cell.orientation === 0 ? '/' : '\\') : cell.kind[0])).join('')}`;
 
-/** Toutes les configurations gagnantes (force brute, 2^n avec n ≤ 14). */
+/** Toutes les configurations gagnantes par énumération exhaustive (coût 2^n). */
 export const solveAll = (puzzle: Puzzle): Orientations[] => {
   const key = signature(puzzle);
   const cached = solutionCache.get(key);

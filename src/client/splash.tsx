@@ -12,7 +12,7 @@ const currentUsername = (): string | undefined => {
   try {
     return context.username;
   } catch {
-    return undefined; // hors d'un post Reddit (aperçu local)
+    return undefined;
   }
 };
 
@@ -20,28 +20,62 @@ export const Splash = () => {
   const puzzle = getPuzzleForDate();
   const username = currentUsername();
   return (
-    <div className="splash-shell">
+    <main className="splash-shell">
       <div
         className="cosmos"
         style={{ backgroundImage: backgroundFor(puzzle.number) }}
       />
-      <img className="logo" src="/logo.webp" alt="Signal Bloom" />
-      <div className="chapter">
-        {puzzle.label.toUpperCase()}
-        {PINNED_PUZZLE_NUMBER !== null && ' · TEST MODE'}
-      </div>
-      <p className="splash-copy">
-        Rotate the mirrors to power today’s three receivers
-        {username ? `, u/${username}` : ''}. Every solve adds a spark to the
-        community constellation.
-      </p>
-      <button
-        className="launch"
-        onClick={(e) => requestExpandedMode(e.nativeEvent, 'game')}
-      >
-        Open the network <span>↗</span>
-      </button>
-    </div>
+      <section className="splash-panel" aria-labelledby="splash-title">
+        <div className="splash-brand-row">
+          <img className="logo" src="/logo.webp" alt="Signal Bloom" />
+          <span className="splash-orbit-mark" aria-hidden="true">
+            ✦
+          </span>
+        </div>
+        <div className="splash-kicker">
+          <span className="signal-live-dot" />
+          TODAY’S COMMUNITY RELAY
+        </div>
+        <div className="chapter">
+          {puzzle.label.toUpperCase()}
+          {PINNED_PUZZLE_NUMBER !== null && ' · TEST MODE'}
+        </div>
+        <h1 id="splash-title" className="splash-title">
+          Trace the signal.
+          <span>Wake the Bloom.</span>
+        </h1>
+        <p className="splash-copy">
+          {username ? `Welcome, u/${username}. ` : ''}Turn the glass mirrors to
+          guide one beam through three receivers. Solve the shared grid and add
+          your spark to the subreddit’s constellation.
+        </p>
+        <div className="splash-facts" aria-label="Today’s puzzle at a glance">
+          <div>
+            <strong>01</strong>
+            <span>shared grid</span>
+          </div>
+          <i aria-hidden="true" />
+          <div>
+            <strong>03</strong>
+            <span>receivers</span>
+          </div>
+          <i aria-hidden="true" />
+          <div>
+            <strong>01</strong>
+            <span>spark per day</span>
+          </div>
+        </div>
+        <button
+          className="launch splash-launch"
+          onClick={(event) => requestExpandedMode(event.nativeEvent, 'game')}
+        >
+          Begin today’s relay <span aria-hidden="true">↗</span>
+        </button>
+        <p className="splash-footnote">
+          One UTC grid. One spark from you. A brighter constellation for all.
+        </p>
+      </section>
+    </main>
   );
 };
 
